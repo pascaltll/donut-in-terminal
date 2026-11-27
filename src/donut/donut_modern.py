@@ -1,126 +1,128 @@
+"""Toroide 3D rotatorio renderizado en terminal mediante caracteres ASCII."""
+
 from __future__ import annotations
 
 import math
-import struct
 import sys
 import time
+from typing import Final
 
-SCREEN_WIDTH = 80
-SCREEN_HEIGHT = 22
-BUFFER_SIZE = SCREEN_WIDTH * SCREEN_HEIGHT
-LUMINANCE_CHARS = ".,-~:;=!*#$@"
-FRAME_DELAY_SECONDS = 0.03
+SCREEN_WIDTH: Final[int] = 80
+SCREEN_HEIGHT: Final[int] = 22
+BUFFER_SIZE: Final[int] = SCREEN_WIDTH * SCREEN_HEIGHT
+
+SHADING_RAMP: Final[str] = ".,-~:;=!*#$@"
+LUMINANCE_SCALE: Final[float] = 5.5
+LUMINANCE_BIAS: Final[float] = 0.20
+
+THETA_STEP: Final[float] = 0.07
+PHI_STEP: Final[float] = 0.02
+TWO_PI_APPROX: Final[float] = 6.28
+
+ANGLE_A_STEP: Final[float] = 0.04
+ANGLE_B_STEP: Final[float] = 0.02
+FRAME_INTERVAL_SEC: Final[float] = 0.03
+
+CLEAR_SCREEN_SEQ: Final[str] = "\x1b[2J"
+HOME_CURSOR_SEQ: Final[str] = "\x1b[H"
 
 
-def fast_inv_sqrt(number: float) -> float:
-    """Aproximación de 1 / sqrt(number) estilo Quake III sobre IEEE 754 float32."""
-    if number <= 0.0:
+def inverse_sqrt(value: float) -> float:
+    """Devuelve 1 / sqrt(value) de forma segura para entradas positivas."""
+    if value <= 0.0:
         return 0.0
-
-    val = float(number)
-    threehalfs = 1.5
-    half = 0.5 * val
-
-    bits = struct.unpack("<I", struct.pack("<f", val))[0]
-    bits = 0x5F3759DF - (bits >> 1)
-    y = struct.unpack("<f", struct.pack("<I", bits & 0xFFFFFFFF))[0]
-
-    y = y * (threehalfs - (half * y * y))
-    return float(y)
+    return 1.0 / math.sqrt(value)
 
 
-def render_frame(
-    angle_a: float,
-    angle_b: float,
-    output: list[str],
-    zbuffer: list[float],
-) -> None:
-    """Renderiza un frame del toro con un gradiente de caracteres más progresivo."""
-    for i in range(BUFFER_SIZE):
-        output[i] = " "
-        zbuffer[i] = 0.0
+def render_torus_frame(angle_a: float, angle_b: float) -> str:
+    """Calcula un fotograma completo con z-buffer y sombreado por luminancia."""
+    sin = math.sin
+    cos = math.cos
+    max_shade_idx = len(SHADING_RAMP) - 1
+    bias_offset = LUMINANCE_BIAS * 10.0
 
-    sin_a = math.sin(angle_a)
-    cos_a = math.cos(angle_a)
-    sin_b = math.sin(angle_b)
-    cos_b = math.cos(angle_b)
+    cos_a = cos(angle_a)
+    sin_a = sin(angle_a)
+    cos_b = cos(angle_b)
+    sin_b = sin(angle_b)
 
-    light_weight = fast_inv_sqrt(2.0) * math.sqrt(2.0) * 5.5
-    lum_bias = 0.20
-    num_chars = len(LUMINANCE_CHARS)
+    glyph_buffer = [" "] * BUFFER_SIZE
+    depth_buffer = [0.0] * BUFFER_SIZE
 
     theta = 0.0
-    while theta < math.tau:
-        sin_theta = math.sin(theta)
-        cos_theta = math.cos(theta)
-        h = cos_theta + 2.0
+    while theta < TWO_PI_APPROX:
+        cos_theta = cos(theta)
+        sin_theta = sin(theta)
+        circle_radius_offset = cos_theta + 2.0
 
         phi = 0.0
-        while phi < math.tau:
-            sin_phi = math.sin(phi)
-            cos_phi = math.cos(phi)
+        while phi < TWO_PI_APPROX:
+            sin_phi = sin(phi)
+            cos_phi = cos(phi)
 
-            denom = sin_phi * h * sin_a + sin_theta * cos_a + 5.0
-            if denom > 1e-4:
-                inv_z = 1.0 / denom
-                t = sin_phi * h * cos_a - sin_theta * sin_a
+            depth_denom = sin_phi * circle_radius_offset * sin_a + sin_theta * cos_a + 5.0
+            inv_depth = inverse_sqrt(depth_denom * depth_denom)
 
-                xp = int(40.0 + 30.0 * inv_z * (cos_phi * h * cos_b - t * sin_b))
-                yp = int(12.0 + 15.0 * inv_z * (cos_phi * h * sin_b + t * cos_b))
+            vertical_term = sin_phi * circle_radius_offset * cos_a - sin_theta * sin_a
 
-                if 0 < xp < SCREEN_WIDTH and 0 < yp < SCREEN_HEIGHT:
-                    idx = xp + SCREEN_WIDTH * yp
-                    if 0 <= idx < BUFFER_SIZE and inv_z > zbuffer[idx]:
-                        zbuffer[idx] = inv_z
+            proj_x = int(
+                40.0
+                + 30.0
+                * inv_depth
+                * (cos_phi * circle_radius_offset * cos_b - vertical_term * sin_b)
+            )
+            proj_y = int(
+                12.0
+                + 15.0
+                * inv_depth
+                * (cos_phi * circle_radius_offset * sin_b + vertical_term * cos_b)
+            )
 
-                        lum_raw = (
-                            (sin_theta * sin_a - cos_phi * cos_theta * cos_a) * cos_b
-                            - cos_phi * cos_theta * sin_a
-                            - sin_theta * cos_a
-                            - cos_phi * sin_theta * sin_b
-                            + lum_bias
-                        )
+            if 0 <= proj_x < SCREEN_WIDTH and 0 <= proj_y < SCREEN_HEIGHT:
+                cell_idx = proj_x + SCREEN_WIDTH * proj_y
+                if inv_depth > depth_buffer[cell_idx]:
+                    depth_buffer[cell_idx] = inv_depth
 
-                        lum_idx = int(lum_raw * light_weight)
-                        if lum_idx < 0:
-                            lum_idx = 0
-                        elif lum_idx >= num_chars:
-                            lum_idx = num_chars - 1
+                    raw_luminance = (
+                        (cos_phi * sin_theta - sin_phi * cos_theta * cos_a) * cos_b
+                        - sin_phi * cos_theta * sin_a
+                        - cos_theta * sin_phi
+                        + cos_phi * sin_theta * sin_a
+                    ) * LUMINANCE_SCALE + bias_offset
 
-                        output[idx] = LUMINANCE_CHARS[lum_idx]
+                    shade_idx = max(0, min(max_shade_idx, int(raw_luminance)))
+                    glyph_buffer[cell_idx] = SHADING_RAMP[shade_idx]
 
-            phi += 0.02
-        theta += 0.07
+            phi += PHI_STEP
 
-    lines = [
-        "".join(output[row * SCREEN_WIDTH : (row + 1) * SCREEN_WIDTH])
+        theta += THETA_STEP
+
+    rows = [
+        "".join(glyph_buffer[row * SCREEN_WIDTH : (row + 1) * SCREEN_WIDTH])
         for row in range(SCREEN_HEIGHT)
     ]
-    sys.stdout.write("\x1b[H" + "\n".join(lines) + "\n")
+    return HOME_CURSOR_SEQ + "\n".join(rows) + "\n"
+
+
+def run_animation() -> None:
+    """Inicia la animación continua en la salida estándar."""
+    sys.stdout.write(CLEAR_SCREEN_SEQ)
     sys.stdout.flush()
 
-
-def main() -> None:
     angle_a = 0.0
     angle_b = 0.0
-    output = [" "] * BUFFER_SIZE
-    zbuffer = [0.0] * BUFFER_SIZE
-
-    sys.stdout.write("\x1b[2J\x1b[?25l")
-    sys.stdout.flush()
 
     try:
         while True:
-            render_frame(angle_a, angle_b, output, zbuffer)
-            angle_a += 0.06
-            angle_b += 0.03
-            time.sleep(FRAME_DELAY_SECONDS)
+            sys.stdout.write(render_torus_frame(angle_a, angle_b))
+            sys.stdout.flush()
+            angle_a += ANGLE_A_STEP
+            angle_b += ANGLE_B_STEP
+            time.sleep(FRAME_INTERVAL_SEC)
     except KeyboardInterrupt:
-        pass
-    finally:
-        sys.stdout.write("\x1b[?25h\n")
+        sys.stdout.write("\n")
         sys.stdout.flush()
 
 
 if __name__ == "__main__":
-    main()
+    run_animation()
