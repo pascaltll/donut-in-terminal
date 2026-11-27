@@ -1,52 +1,31 @@
-# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
+# Binarios compilados y temporales en src/donut
+src/donut/donut_modern
+src/donut/donut_new
+src/donut/donut_old
+src/donut/donut_old_tmp.c
 
-#########
-#  osx  #
-#########
-.DS_Store
-*.icloud
+# Binarios / objetos / bibliotecas genéricos
+*.o
+*.obj
+*.a
+*.so
+*.dylib
+*.out
+*.exe
 
-############
-#  python  #
-############
-# Byte-compiled / optimized / DLL files
+# Caché y temporales de Python
 __pycache__/
 *.py[cod]
 *$py.class
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
 
-# C extensions
-*.so
-*.out
-.ccls-cache
-
-# Jupyter Notebook
-.ipynb_checkpoints
-
-# Rope project settings
-.ropeproject
-
-########
-#  js  #
-########
-# dependencies
-/node_modules
-/.pnp
-.pnp.js
-
-# testing
-/coverage
-
-# production
-/build
-
-# misc
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
-
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-
-.eslintcache
+# Archivos temporales y de editores
+*.tmp
+*.temp
+*.bak
+*.swp
+*.swo
+*~
+.DS_Store
